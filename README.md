@@ -33,6 +33,9 @@ The setting holds this checkout's path, so `git pull` updates every agent. If yo
 checkout, remove the settings and run `install.sh` again. `install.sh` does not replace a
 different status line: it stops and says what it found. To uninstall, remove the setting.
 
+Restart Grok after installing, because it reads the setting at startup. Its welcome screen has
+no status line: the line appears once a session opens, such as when you send a prompt.
+
 ## Differences between agents
 
 | Segment | Claude Code | agy | Grok |

@@ -75,7 +75,7 @@ $block"
   fi
   printf '\n%s\n' "$block" >>"$file.statusline-tmp"
   mv "$file.statusline-tmp" "$file"
-  echo "grok: installed in $file (restart grok to load it)"
+  echo "grok: installed in $file (restart grok; its welcome screen has no status line)"
 }
 
 [[ $# -gt 0 ]] || die "name at least one agent: claude, agy, grok"
