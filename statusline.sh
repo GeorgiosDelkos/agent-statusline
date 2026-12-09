@@ -71,15 +71,28 @@ if [[ -z "${current_dir:-}" && -z "${model_name:-}" ]]; then
 fi
 : "${ctx_used:=}" "${cache_pct:=0}"
 
+# abs_dir DIR: DIR with symlinks resolved, relative to the current directory.
+abs_dir() {
+  (cd "$1" 2>/dev/null && pwd -P)
+}
+
 # read_git: the branch, the top of the working tree, and the git directory of this working
-# tree and the one all its worktrees share, for the current directory.
+# tree and the one all its worktrees share, for the current directory, all without symlinks.
+# --git-dir and --git-common-dir may be relative; --path-format=absolute would fix that, but
+# git before 2.31 prints it back as a path.
 read_git() {
+  local top="" dir="" common=""
   git_branch=$(git -c core.useBuiltinFSMonitor=false branch --show-current 2>/dev/null) || true
-  git_root="" git_dir="" common_dir=""
   {
-    IFS= read -r git_root && IFS= read -r git_dir && IFS= read -r common_dir
-  } < <(git -c core.useBuiltinFSMonitor=false rev-parse --path-format=absolute \
-    --show-toplevel --git-dir --git-common-dir 2>/dev/null) || true
+    IFS= read -r top && IFS= read -r dir && IFS= read -r common
+  } < <(git -c core.useBuiltinFSMonitor=false rev-parse --show-toplevel --git-dir \
+    --git-common-dir 2>/dev/null) || true
+  git_root="" git_dir="" common_dir=""
+  if [[ -n "$top" ]]; then
+    git_root=$(abs_dir "$top") || true
+    git_dir=$(abs_dir "$dir") || true
+    common_dir=$(abs_dir "$common") || true
+  fi
 }
 
 git_branch="" git_root="" git_dir="" common_dir=""
@@ -91,11 +104,12 @@ fi
 if [[ -z "$git_root" ]]; then
   read_git
 fi
+here=$(pwd -P)
 
 # In a linked worktree (git worktree add, Claude Code's .claude/worktrees/*) the top folder is
 # the worktree's, so the project's name comes from the shared git directory: the folder
 # holding .git, or a bare repo's own folder without .git. A submodule has a git directory of
-# its own and is not a worktree.
+# its own and is not a worktree. Below the top folder, the project's name stays in front.
 worktree_name="" in_worktree=""
 if [[ -n "$git_root" ]]; then
   repo_name=$(basename "$git_root")
@@ -106,12 +120,10 @@ if [[ -n "$git_root" ]]; then
     *) repo_name=$(basename "$common_dir" .git) ;;
     esac
   fi
-  if [[ "$current_dir" == "$git_root" ]]; then
+  if [[ "$here" == "$git_root" ]]; then
     folder_name="$repo_name"
-  elif [[ -n "$worktree_name" ]]; then
-    folder_name="$repo_name/$(basename "$current_dir")"
   else
-    folder_name=$(basename "$current_dir")
+    folder_name="$repo_name/$(basename "$here")"
   fi
 else
   folder_name=$(basename "$current_dir")

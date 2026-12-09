@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Copies statusline.sh to ~/.local/share/agent-statusline and registers that copy with each
+# Copies statusline.sh to $XDG_DATA_HOME/agent-statusline (~/.local/share/agent-statusline by
+# default) and registers that copy with each
 # agent named on the command line:
 #   ./install.sh claude|agy|grok ...
 # The agents never run the file from the checkout, so it can be moved or deleted. Run this
@@ -9,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-DEST_DIR="$HOME/.local/share/agent-statusline"
+DEST_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/agent-statusline"
 DEST="$DEST_DIR/statusline.sh"
 
 die() {
@@ -20,7 +21,7 @@ die() {
 # The path goes inside single quotes for the shell and double quotes for TOML, and Grok
 # expands $NAME in it, so these characters would change the command.
 case "$DEST" in
-*[\'\"\\\$]*) die "the home directory has a quote, backslash or dollar: $HOME" ;;
+*[\'\"\\\$]*) die "the install folder has a quote, backslash or dollar: $DEST_DIR" ;;
 esac
 COMMAND="bash '$DEST'"
 # What earlier versions registered: the script inside this checkout.
@@ -57,7 +58,7 @@ install_json() {
     (umask 077 && echo '{}' >"$file")
   fi
   jq -se 'length == 1 and (.[0] | type == "object")' "$file" >/dev/null ||
-    die "$file is not a JSON object; nothing changed"
+    die "$file is not a JSON object; it was left alone"
   current="$(jq -c '.statusLine' "$file")"
   command="$(jq -r '.statusLine | objects | .command' "$file")"
   if [[ "$command" == "$COMMAND" ]]; then
@@ -68,16 +69,25 @@ install_json() {
     die "$file already sets statusLine to $current; remove it and run this again"
   # Copied first to keep the file's mode, then moved, so the agent never reads half a file.
   cp -p "$file" "$file.statusline-tmp"
-  jq --arg command "$COMMAND" '.statusLine = {type: "command", command: $command}' \
+  # A moved setting keeps its other keys, such as padding.
+  jq --arg command "$COMMAND" \
+    '.statusLine = (.statusLine // {} | .type = "command" | .command = $command)' \
     "$file" >"$file.statusline-tmp"
   mv "$file.statusline-tmp" "$file"
   echo "$agent: installed in $file"
 }
 
-# has_line LINE FILE: whether FILE has LINE, ignoring the spaces and tabs around it, which
-# TOML allows.
-has_line() {
-  awk -v want="$1" '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") } $0 == want { found = 1 }
+# toml_trim: awk code that sets `line` to $0 without the spaces and tabs around it, and
+# `table` to the header of the table the line is in.
+# shellcheck disable=SC2016 # awk code, not shell
+toml_trim='{ line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line) }
+  line ~ /^\[/ { table = line }'
+
+# has_setting LINE FILE: whether the [ui.status_line] table of FILE has LINE, ignoring the
+# spaces and tabs around it, which TOML allows.
+has_setting() {
+  awk -v want="$1" "$toml_trim"'
+    table == "[ui.status_line]" && line == want { found = 1 }
     END { exit !found }' "$2"
 }
 
@@ -86,17 +96,19 @@ install_grok() {
   file="$(target "$HOME/.grok/config.toml")"
   block="$(printf '[ui.status_line]\ntype = "command"\ncommand = "%s"' "$COMMAND")"
   if [[ -e "$file" ]]; then
-    if has_line "command = \"$COMMAND\"" "$file"; then
+    if has_setting "command = \"$COMMAND\"" "$file"; then
       echo "grok: already installed"
       return
     fi
     # The line an earlier version wrote, pointing at this checkout, is changed in place,
     # keeping its indentation.
-    if has_line "command = \"$LEGACY_COMMAND\"" "$file"; then
+    if has_setting "command = \"$LEGACY_COMMAND\"" "$file"; then
       cp -p "$file" "$file.statusline-tmp"
-      awk -v old="command = \"$LEGACY_COMMAND\"" -v new="command = \"$COMMAND\"" '
-        { line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line) }
-        line == old { match($0, /^[ \t]*/); $0 = substr($0, 1, RLENGTH) new }
+      awk -v old="command = \"$LEGACY_COMMAND\"" -v new="command = \"$COMMAND\"" \
+        "$toml_trim"'
+        table == "[ui.status_line]" && line == old {
+          match($0, /^[ \t]*/); $0 = substr($0, 1, RLENGTH) new
+        }
         { print }' "$file" >"$file.statusline-tmp"
       mv "$file.statusline-tmp" "$file"
       echo "grok: moved to $DEST in $file (restart grok)"

@@ -11,11 +11,13 @@ The segments are the model, folder, branch, context used, session time and cache
 
 In a git worktree, such as one under Claude Code's `.claude/worktrees/`, the folder segment still
 shows the project's name, not the worktree folder's. A dim `⑂` marks the worktree, followed by its
-name when the branch has a different name:
+name when the branch has a different name. In a subfolder, the project's name stays in front of
+the folder's, in a worktree or not:
 
 ```text
 ▸ opus 5.5 · crew ⑂ › fix-login  ▰▰▰▱▱▱▱▱▱▱ 30% · 1m1s
 ▸ opus 5.5 · crew ⑂calm-otter › worktree-calm-otter  ▰▰▰▱▱▱▱▱▱▱ 30% · 1m1s
+▸ opus 5.5 · crew/src › main  ▰▰▰▱▱▱▱▱▱▱ 30% · 1m1s
 ```
 
 Two more segments show only when their file exists:
@@ -39,13 +41,13 @@ This needs macOS, `bash`, `git` and `jq`. Name the agents you want:
 | `agy` | `~/.gemini/antigravity-cli/settings.json` | `statusLine` |
 | `grok` | `~/.grok/config.toml` | `[ui.status_line]` |
 
-`install.sh` copies `statusline.sh` to `~/.local/share/agent-statusline/statusline.sh`, and the
-setting runs that copy. The agents do not need this checkout, so you can move or delete it. After
+`install.sh` copies `statusline.sh` to `$XDG_DATA_HOME/agent-statusline/statusline.sh`, which is
+`~/.local/share/agent-statusline/statusline.sh` by default, and the setting runs that copy. The agents do not need this checkout, so you can move or delete it. After
 a `git pull`, run `install.sh` again to update the copy.
 
 A setting that an earlier version wrote, which runs `statusline.sh` from this checkout, is changed
 to run the copy. `install.sh` does not replace any other status line: it stops and says what it
-found. To uninstall, remove the setting and `~/.local/share/agent-statusline`.
+found. To uninstall, remove the setting and the `agent-statusline` folder.
 
 Restart Grok after installing, because it reads the setting at startup. Its welcome screen has
 no status line: the line appears once a session opens, such as when you send a prompt.

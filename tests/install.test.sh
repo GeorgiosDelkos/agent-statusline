@@ -29,7 +29,8 @@ new_home() {
 # install AGENT...: runs install.sh, its output in $out and its exit status in $status.
 install() {
   status=0
-  out="$(HOME="$H" /bin/bash "$ROOT/install.sh" "$@" 2>&1)" || status=$?
+  out="$(HOME="$H" XDG_DATA_HOME="${XDG:-}" /bin/bash "$ROOT/install.sh" "$@" 2>&1)" ||
+    status=$?
 }
 
 new_home existing
@@ -73,26 +74,41 @@ check "a run after a pull updates the copy" "0 yes" \
 # Earlier versions registered the script inside the checkout: that setting is moved.
 new_home legacy
 legacy="bash '$ROOT/statusline.sh'"
-jq -n --arg c "$legacy" '{model: "opus", statusLine: {type: "command", command: $c}}' \
-  >"$H/.claude/settings.json"
-# Indented, as TOML allows.
-printf '  [ui.status_line]\n  type = "command"\n  command = "%s"\n[other]\nx = 1\n' \
-  "$legacy" >"$H/.grok/config.toml"
+jq -n --arg c "$legacy" '{model: "opus",
+  statusLine: {type: "command", command: $c, padding: 0}}' >"$H/.claude/settings.json"
+# Indented, as TOML allows; the same line in another table is not the setting.
+printf '  [ui.status_line]\n  type = "command"\n  command = "%s"\n[other]\ncommand = "%s"\n' \
+  "$legacy" "$legacy" >"$H/.grok/config.toml"
 install claude grok
 check "legacy: exit status" 0 "$status"
 check "legacy claude: moved to the copy, other keys kept" \
-  "{\"model\":\"opus\",\"statusLine\":$(jq -nc --arg c "$COMMAND" '{type: "command", command: $c}')}" \
+  "$(jq -nc --arg c "$COMMAND" '{model: "opus",
+    statusLine: {type: "command", command: $c, padding: 0}}')" \
   "$(jq -c . "$H/.claude/settings.json")"
 check "legacy grok: the command line is changed in place, indent kept" "  [ui.status_line]
   type = \"command\"
   command = \"$COMMAND\"
 [other]
-x = 1" "$(cat "$H/.grok/config.toml")"
+command = \"$legacy\"" "$(cat "$H/.grok/config.toml")"
 
 before="$(cat "$H/.grok/config.toml")"
 install grok
 check "legacy grok: an indented line counts as installed" "0 $before" \
   "$status $(cat "$H/.grok/config.toml")"
+
+# The command line in another table does not count as installed.
+new_home elsewhere
+printf '[hooks]\ncommand = "%s"\n' "$COMMAND" >"$H/.grok/config.toml"
+install grok
+check "grok: the command in another table is not the setting" "0 yes" \
+  "$status $([[ "$(cat "$H/.grok/config.toml")" == *'[ui.status_line]'* ]] && echo yes)"
+
+new_home xdg
+XDG="$H/data" install claude
+check "XDG_DATA_HOME: the copy goes there" "0 bash '$H/data/agent-statusline/statusline.sh' yes" \
+  "$status $(jq -r .statusLine.command "$H/.claude/settings.json") $(
+    [[ -f "$H/data/agent-statusline/statusline.sh" ]] && echo yes
+  )"
 
 new_home other
 echo '{"statusLine": {"type": "command", "command": "mine"}}' >"$H/.claude/settings.json"
