@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Futuristic minimal statusline
 #
-# Format: ▸ model · folder › branch  ▰▰▱▱ ctx% · duration  ↻cache%
+# Format: ▸ model · folder [⑂worktree] › branch  ▰▰▱▱ ctx% · duration  ↻cache%
 #
 # Claude Code, agy (Antigravity CLI) and Grok all run this file with session JSON on stdin.
 # README.md lists how the fields they send differ.
@@ -71,32 +71,57 @@ if [[ -z "${current_dir:-}" && -z "${model_name:-}" ]]; then
 fi
 : "${ctx_used:=}" "${cache_pct:=0}"
 
-git_branch=""
-git_root=""
-if cd "$current_dir" 2>/dev/null; then
+# read_git: the branch, the top of the working tree, and the git directory of this working
+# tree and the one all its worktrees share, for the current directory.
+read_git() {
   git_branch=$(git -c core.useBuiltinFSMonitor=false branch --show-current 2>/dev/null) || true
-  git_root=$(git -c core.useBuiltinFSMonitor=false rev-parse --show-toplevel 2>/dev/null) ||
-    true
+  git_root="" git_dir="" common_dir=""
+  {
+    IFS= read -r git_root && IFS= read -r git_dir && IFS= read -r common_dir
+  } < <(git -c core.useBuiltinFSMonitor=false rev-parse --path-format=absolute \
+    --show-toplevel --git-dir --git-common-dir 2>/dev/null) || true
+}
+
+git_branch="" git_root="" git_dir="" common_dir=""
+if cd "$current_dir" 2>/dev/null; then
+  read_git
 fi
 
 # Fallback: try PWD if current_dir didn't yield a git root
 if [[ -z "$git_root" ]]; then
-  git_branch=$(git -c core.useBuiltinFSMonitor=false branch --show-current 2>/dev/null) || true
-  git_root=$(git -c core.useBuiltinFSMonitor=false rev-parse --show-toplevel 2>/dev/null) ||
-    true
+  read_git
 fi
 
+# In a linked worktree (git worktree add, Claude Code's .claude/worktrees/*) the top folder is
+# the worktree's, so the project's name comes from the shared git directory: the folder
+# holding .git, or a bare repo's own folder without .git. A submodule has a git directory of
+# its own and is not a worktree.
+worktree_name="" in_worktree=""
 if [[ -n "$git_root" ]]; then
   repo_name=$(basename "$git_root")
+  if [[ -n "$common_dir" && "$git_dir" != "$common_dir" ]]; then
+    in_worktree=1 worktree_name="$repo_name"
+    case "$common_dir" in
+    */.git) repo_name=$(basename "$(dirname "$common_dir")") ;;
+    *) repo_name=$(basename "$common_dir" .git) ;;
+    esac
+  fi
   if [[ "$current_dir" == "$git_root" ]]; then
     folder_name="$repo_name"
+  elif [[ -n "$worktree_name" ]]; then
+    folder_name="$repo_name/$(basename "$current_dir")"
   else
     folder_name=$(basename "$current_dir")
   fi
 else
   folder_name=$(basename "$current_dir")
 fi
+# The worktree is marked with ⑂, and its name is left out when the branch already says it.
+if [[ "$worktree_name" == "$git_branch" ]]; then
+  worktree_name=""
+fi
 folder_name="${folder_name//[[:cntrl:]]/}"
+worktree_name="${worktree_name//[[:cntrl:]]/}"
 git_branch="${git_branch//[[:cntrl:]]/}"
 
 # Colors
@@ -196,6 +221,10 @@ SEP="${D} · ${R}"
 
 # Assemble
 line="${C}▸${R} ${W}${short_model}${R}${SEP}${folder_name}"
+
+if [[ -n "$in_worktree" ]]; then
+  line="${line} ${D}⑂${worktree_name}${R}"
+fi
 
 if [[ -n "$git_branch" ]]; then
   line="${line} ${D}›${R} ${C}${git_branch}${R}"

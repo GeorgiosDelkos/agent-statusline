@@ -5,7 +5,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/install-test.XXXXXX")" && pwd -P)"
 trap 'trash "$WORK"' EXIT
-COMMAND="bash '$ROOT/statusline.sh'"
 pass=0
 fail=0
 
@@ -19,9 +18,11 @@ check() {
   fi
 }
 
-# new_home NAME: points H at a fresh home with the three config directories.
+# new_home NAME: points H at a fresh home with the three config directories, and COMMAND at
+# the command install.sh registers there.
 new_home() {
   H="$WORK/$1"
+  COMMAND="bash '$H/.local/share/agent-statusline/statusline.sh'"
   mkdir -p "$H/.claude" "$H/.gemini/antigravity-cli" "$H/.grok"
 }
 
@@ -55,11 +56,43 @@ command = \"$COMMAND\"" "$(cat "$grok")"
 line="$(jq -nc --arg d "$WORK" '{workspace: {current_dir: $d}, model: {display_name: "M"}}' |
   HOME="$H" sh -c "$(jq -r .statusLine.command "$claude")")"
 check "the registered command prints the line" yes "$([[ "$line" == *▸*m* ]] && echo yes)"
+check "the script is copied out of the checkout" yes \
+  "$(cmp -s "$ROOT/statusline.sh" "$H/.local/share/agent-statusline/statusline.sh" && echo yes)"
 
 before="$(cat "$claude" "$agy" "$grok")"
 install claude agy grok
 check "second run: exit status" 0 "$status"
 check "second run: nothing changes" "$before" "$(cat "$claude" "$agy" "$grok")"
+
+echo '# old' >"$H/.local/share/agent-statusline/statusline.sh"
+install claude
+check "a run after a pull updates the copy" "0 yes" \
+  "$status $(cmp -s "$ROOT/statusline.sh" "$H/.local/share/agent-statusline/statusline.sh" &&
+    echo yes)"
+
+# Earlier versions registered the script inside the checkout: that setting is moved.
+new_home legacy
+legacy="bash '$ROOT/statusline.sh'"
+jq -n --arg c "$legacy" '{model: "opus", statusLine: {type: "command", command: $c}}' \
+  >"$H/.claude/settings.json"
+# Indented, as TOML allows.
+printf '  [ui.status_line]\n  type = "command"\n  command = "%s"\n[other]\nx = 1\n' \
+  "$legacy" >"$H/.grok/config.toml"
+install claude grok
+check "legacy: exit status" 0 "$status"
+check "legacy claude: moved to the copy, other keys kept" \
+  "{\"model\":\"opus\",\"statusLine\":$(jq -nc --arg c "$COMMAND" '{type: "command", command: $c}')}" \
+  "$(jq -c . "$H/.claude/settings.json")"
+check "legacy grok: the command line is changed in place, indent kept" "  [ui.status_line]
+  type = \"command\"
+  command = \"$COMMAND\"
+[other]
+x = 1" "$(cat "$H/.grok/config.toml")"
+
+before="$(cat "$H/.grok/config.toml")"
+install grok
+check "legacy grok: an indented line counts as installed" "0 $before" \
+  "$status $(cat "$H/.grok/config.toml")"
 
 new_home other
 echo '{"statusLine": {"type": "command", "command": "mine"}}' >"$H/.claude/settings.json"

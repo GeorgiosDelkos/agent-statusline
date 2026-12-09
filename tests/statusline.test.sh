@@ -104,6 +104,29 @@ check "claude: the bar is at 0% before the first reply" \
     model: {display_name: "Claude M"}, context_window: {context_window_size: 1000,
       remaining_percentage: null, current_usage: null}}' | plain_line)"
 
+# In a linked worktree the project's name stays in view, with the worktree marked by ⑂. Its
+# name is shown only when the branch does not already say it.
+git -C "$plain" -c user.name=t -c user.email=t commit -q --allow-empty -m init
+git -C "$plain" worktree add -q -b feature "$WORK/trees/feature"
+git -C "$plain" worktree add -q -b other "$WORK/trees/wt-a"
+mkdir -p "$WORK/trees/wt-a/src"
+check "worktree named after its branch: project, mark, branch" \
+  "▸ m · plain ⑂ › feature  ▰▰▰▱▱▱▱▱▱▱ 30% · 1m1s" \
+  "$(render "$WORK/trees/feature" | sed "s/${e}\[[0-9]*m//g")"
+check "worktree with its own name: the name follows the mark" \
+  "▸ m · plain ⑂wt-a › other  ▰▰▰▱▱▱▱▱▱▱ 30% · 1m1s" \
+  "$(render "$WORK/trees/wt-a" | sed "s/${e}\[[0-9]*m//g")"
+check "a folder inside a worktree: the project stays in front" \
+  "▸ m · plain/src ⑂wt-a › other  ▰▰▰▱▱▱▱▱▱▱ 30% · 1m1s" \
+  "$(render "$WORK/trees/wt-a/src" | sed "s/${e}\[[0-9]*m//g")"
+
+# A submodule has its own git directory under the parent's .git/modules: it is no worktree.
+git -C "$WORK/trees/wt-a" -c protocol.file.allow=always submodule add -q "$plain" sub \
+  2>/dev/null
+check "submodule: its own name, no worktree mark" \
+  "▸ m · sub › main  ▰▰▰▱▱▱▱▱▱▱ 30% · 1m1s" \
+  "$(render "$WORK/trees/wt-a/sub" | sed "s/${e}\[[0-9]*m//g")"
+
 # Of two logged hook failures, only the one from the last 24 hours is counted.
 log="$WORK/home/.local/state/agent-setup/hook-failures.log"
 mkdir -p "$(dirname "$log")"
